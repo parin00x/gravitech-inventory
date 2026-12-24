@@ -16,6 +16,7 @@ import {
   X,
   Loader2,
   RefreshCw,
+  FileText,
 } from 'lucide-react';
 import { supabase } from '@/lib/supabase/client';
 
@@ -29,6 +30,7 @@ type ComponentItem = {
   stock: number;
   bin_location: string | null;
   unit: string;
+  datasheet_url: string | null; //
 };
 
 const CATEGORIES = ['ทั้งหมด', 'MCU / Module', 'Resistors', 'Capacitors', 'Sensors', 'Connectors'];
@@ -337,6 +339,17 @@ export default function CatalogPage() {
                         <td className="py-3.5 px-4">
                           <div className="font-semibold text-green-800">{item.part_number}</div>
                           <div className="text-xs text-slate-500">{item.name}</div>
+                          {item.datasheet_url && (
+                            <a
+                              href={item.datasheet_url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-blue-600 hover:text-blue-800 hover:underline"
+                            >
+                              <FileText className="w-3 h-3" />
+                              @ Datasheet
+                            </a>
+                          )}
                         </td>
                         <td className="py-3.5 px-4 text-slate-600 text-xs">{item.category}</td>
                         <td className="py-3.5 px-4">
