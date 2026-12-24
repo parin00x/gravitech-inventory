@@ -37,6 +37,8 @@ export default function CatalogPage() {
   const router = useRouter();
   const [components, setComponents] = useState<ComponentItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [selectedPackage, setSelectedPackage] = useState<string>("All");
+  const [lowStockOnly, setLowStockOnly] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [userEmail, setUserEmail] = useState<string | null>(null);
 
@@ -55,18 +57,17 @@ export default function CatalogPage() {
       .select('*')
       .order('part_number', { ascending: true });
 
- if (error) {
-  console.error('Error fetching components:', error.message, error.details, error.code);
-  setErrorMsg(`โหลดข้อมูลไม่ได้: ${error.message || JSON.stringify(error)}`);
- } else {
+    if (error) {
+      console.error('Error fetching components:', error.message, error.details, error.code);
+      setErrorMsg(`โหลดข้อมูลไม่ได้: ${error.message || JSON.stringify(error)}`);
+    } else {
       setComponents(data || []);
     }
     setLoading(false);
   };
- 
+
   useEffect(() => {
     fetchComponents();
-    // ดึงข้อมูลผู้ใช้ปัจจุบันเพื่อใช้บันทึกใบเบิก
     supabase.auth.getUser().then(({ data }) => {
       if (data?.user?.email) {
         setUserEmail(data.user.email);
@@ -74,20 +75,29 @@ export default function CatalogPage() {
     });
   }, []);
 
+  // 1. ดึงรายชื่อ Package ไม่ซ้ำจากข้อมูลที่มีจริง
+  const packages = [
+    "All",
+    ...Array.from(new Set(components.map((c) => c.package).filter((p): p is string => Boolean(p)))),
+  ];
+
+  // 2. กรองข้อมูลทั้ง Search, Category, Package และของใกล้หมด
   const filteredItems = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
     return components.filter((item) => {
-      const matchCategory =
-        selectedCategory === 'ทั้งหมด' || item.category === selectedCategory;
-      const q = searchQuery.trim().toLowerCase();
-      const matchSearch =
+      const matchesCategory = selectedCategory === "ทั้งหมด" || item.category === selectedCategory;
+      const matchesPackage = selectedPackage === "All" || item.package === selectedPackage;
+      const matchesLowStock = !lowStockOnly || item.stock < 50;
+      const matchesSearch =
         !q ||
-        item.part_number.toLowerCase().includes(q) ||
-        item.name.toLowerCase().includes(q) ||
-        (item.spec || '').toLowerCase().includes(q) ||
-        (item.bin_location || '').toLowerCase().includes(q);
-      return matchCategory && matchSearch;
+        item.part_number?.toLowerCase().includes(q) ||
+        item.name?.toLowerCase().includes(q) ||
+        (item.spec || "").toLowerCase().includes(q) ||
+        (item.bin_location || "").toLowerCase().includes(q);
+
+      return matchesCategory && matchesPackage && matchesLowStock && matchesSearch;
     });
-  }, [components, searchQuery, selectedCategory]);
+  }, [components, searchQuery, selectedCategory, selectedPackage, lowStockOnly]);
 
   const totalCartItems = Object.values(cart).reduce((sum, qty) => sum + qty, 0);
 
@@ -152,7 +162,6 @@ export default function CatalogPage() {
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
-     
       {/* Navbar ด้านบน */}
       <header className="sticky top-0 z-30 bg-white border-b border-slate-200 shadow-sm">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
@@ -179,8 +188,14 @@ export default function CatalogPage() {
             />
           </div>
 
-        {/* ปุ่มตะกร้า, Admin & ออกจากระบบ */}
+          {/* ปุ่มประวัติใบเบิก, Admin, ตะกร้า & ออกจากระบบ */}
           <div className="flex items-center gap-2">
+            <Link
+              href="/requisitions"
+              className="hidden md:inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 shadow-sm transition hover:bg-slate-50"
+            >
+              ประวัติใบเบิก
+            </Link>
             <Link
               href="/admin"
               className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 shadow-sm transition hover:bg-slate-50"
@@ -212,25 +227,53 @@ export default function CatalogPage() {
 
       {/* เนื้อหาหลัก */}
       <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-5">
-        {/* แถบตัวกรองหมวดหมู่ */}
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="flex items-center gap-1.5 text-sm font-medium text-slate-600 mr-1">
-            <Filter className="w-4 h-4" />
-            หมวดหมู่:
-          </span>
-          {CATEGORIES.map((cat) => (
+        {/* แถบตัวกรองหมวดหมู่ + Package + ของใกล้หมด */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="flex items-center gap-1.5 text-sm font-medium text-slate-600 mr-1">
+              <Filter className="w-4 h-4" />
+              หมวดหมู่:
+            </span>
+            {CATEGORIES.map((cat) => (
+              <button
+                key={cat}
+                onClick={() => setSelectedCategory(cat)}
+                className={`px-3.5 py-1.5 rounded-full text-xs font-medium border transition ${
+                  selectedCategory === cat
+                    ? 'bg-green-700 text-white border-green-700'
+                    : 'bg-white text-slate-600 border-slate-200 hover:border-green-600 hover:text-green-700'
+                }`}
+              >
+                {cat}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={selectedPackage}
+              onChange={(e) => setSelectedPackage(e.target.value)}
+              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-green-600 focus:outline-none"
+            >
+              {packages.map((pkg) => (
+                <option key={pkg} value={pkg}>
+                  {pkg === "All" ? "Package: ทั้งหมด" : `Package: ${pkg}`}
+                </option>
+              ))}
+            </select>
+
             <button
-              key={cat}
-              onClick={() => setSelectedCategory(cat)}
-              className={`px-3.5 py-1.5 rounded-full text-xs font-medium border transition ${
-                selectedCategory === cat
-                  ? 'bg-green-700 text-white border-green-700'
-                  : 'bg-white text-slate-600 border-slate-200 hover:border-green-600 hover:text-green-700'
+              type="button"
+              onClick={() => setLowStockOnly(!lowStockOnly)}
+              className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
+                lowStockOnly
+                  ? "border-amber-500 bg-amber-50 text-amber-700"
+                  : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
               }`}
             >
-              {cat}
+              {lowStockOnly ? "✓ เฉพาะของใกล้หมด (< 50)" : "ของใกล้หมด (< 50)"}
             </button>
-          ))}
+          </div>
         </div>
 
         {/* ตารางรายการอะไหล่ */}
@@ -328,7 +371,6 @@ export default function CatalogPage() {
                               <Plus className="w-3.5 h-3.5" />
                               ใส่ใบเบิก
                             </button>
-                            
                           ) : (
                             <div className="inline-flex items-center gap-2 bg-green-50 border border-green-200 rounded-lg px-1.5 py-1">
                               <button
