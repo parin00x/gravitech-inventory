@@ -266,7 +266,7 @@ export default function AdminPage() {
     fetchAll();
   };
 
-  // นำเข้าไฟล์ CSV จาก Google Sheets / Excel
+// นำเข้าไฟล์ CSV จาก Google Sheets / Excel (บวกเพิ่มเข้าสต๊อกเดิมถ้า part_number ซ้ำ)
   const handleImportCSV = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -285,62 +285,91 @@ export default function AdminPage() {
       }
 
       const headers = parseCSVLine(lines[0]).map((h) => h.toLowerCase());
-      const rows = lines.slice(1).map((line) => {
-        const cols = parseCSVLine(line);
-        const rowObj: Record<string, string> = {};
-        headers.forEach((header, idx) => {
-          rowObj[header] = cols[idx] ?? '';
-        });
+      const rows = lines
+        .slice(1)
+        .map((line) => {
+          const cols = parseCSVLine(line);
+          const rowObj: Record<string, string> = {};
+          headers.forEach((header, idx) => {
+            rowObj[header] = cols[idx] ?? '';
+          });
 
-        return {
-          part_number: rowObj.part_number || '',
-          name: rowObj.name || '',
-          category: rowObj.category || 'MCU / Module',
-          package: rowObj.package || null,
-          spec: rowObj.spec || null,
-          stock: Number(rowObj.stock) || 0,
-          bin_location: rowObj.bin_location || null,
-          unit: rowObj.unit || 'pcs',
-          datasheet_url: rowObj.datasheet_url || null,
-        };
-      }).filter((r) => r.part_number.trim() !== '' && r.name.trim() !== '');
+          return {
+            part_number: rowObj.part_number || '',
+            name: rowObj.name || '',
+            category: rowObj.category || 'MCU / Module',
+            package: rowObj.package || null,
+            spec: rowObj.spec || null,
+            stock: Number(rowObj.stock) || 0,
+            bin_location: rowObj.bin_location || null,
+            unit: rowObj.unit || 'pcs',
+            datasheet_url: rowObj.datasheet_url || null,
+          };
+        })
+        .filter((r) => r.part_number.trim() !== '' && r.name.trim() !== '');
 
       if (rows.length === 0) {
         throw new Error('ไม่พบข้อมูลที่ถูกต้อง (ต้องมีคอลัมน์ part_number และ name)');
       }
 
-      // เช็กว่ามี part_number ไหนอยู่แล้วบ้าง เพื่ออัปเดตหรือเพิ่มใหม่
+      // 1. ดึง id, part_number และ stock เดิมมาเตรียมบวกเพิ่ม
       const { data: existingData, error: fetchErr } = await supabase
         .from('components')
-        .select('id, part_number');
+        .select('id, part_number, stock');
 
       if (fetchErr) throw new Error(fetchErr.message);
 
-      const existingMap = new Map<string, string>();
+      const existingMap = new Map<string, { id: string; stock: number }>();
       (existingData || []).forEach((item) => {
-        existingMap.set(item.part_number.toLowerCase(), item.id);
+        existingMap.set(item.part_number.toLowerCase(), {
+          id: item.id,
+          stock: Number(item.stock) || 0,
+        });
       });
 
       let inserted = 0;
       let updated = 0;
 
       for (const row of rows) {
-        const existingId = existingMap.get(row.part_number.toLowerCase());
-        if (existingId) {
+        const key = row.part_number.toLowerCase();
+        const existing = existingMap.get(key);
+
+        if (existing) {
+          // 2. ถ้ามีรหัสนี้อยู่แล้ว -> บวกสต๊อกเพิ่ม
+          const newStock = existing.stock + row.stock;
           const { error } = await supabase
             .from('components')
-            .update(row)
-            .eq('id', existingId);
+            .update({ ...row, stock: newStock })
+            .eq('id', existing.id);
+
           if (error) throw new Error(`อัปเดต ${row.part_number} ไม่สำเร็จ: ${error.message}`);
+
+          // อัปเดตค่าใน Map เผื่อในไฟล์ CSV เดียวกันมี part_number ซ้ำหลายแถว
+          existingMap.set(key, { id: existing.id, stock: newStock });
           updated++;
         } else {
-          const { error } = await supabase.from('components').insert([row]);
+          // 3. ถ้าเป็นรหัสใหม่ -> เพิ่มแถวใหม่
+          const { data: insertedRow, error } = await supabase
+            .from('components')
+            .insert([row])
+            .select('id, stock')
+            .single();
+
           if (error) throw new Error(`เพิ่ม ${row.part_number} ไม่สำเร็จ: ${error.message}`);
+
+          if (insertedRow) {
+            existingMap.set(key, {
+              id: insertedRow.id,
+              stock: Number(insertedRow.stock) || 0,
+            });
+          }
           inserted++;
         }
       }
 
-      alert(`นำเข้าข้อมูลสำเร็จ!\n• เพิ่มใหม่: ${inserted} รายการ\n• อัปเดตข้อมูลเดิม: ${updated} รายการ`);
+      alert(
+        `นำเข้าข้อมูลสำเร็จ!\n• เพิ่มรายการใหม่: ${inserted} รายการ\n• บวกสต๊อกเพิ่มในรายการเดิม: ${updated} รายการ`
+      );
       fetchAll();
     } catch (err: any) {
       setErrorMsg(`นำเข้า CSV ไม่สำเร็จ: ${err.message}`);
