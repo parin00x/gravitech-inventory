@@ -1,5 +1,5 @@
 'use client';
-
+import Link from "next/link";
 import { useState, useMemo, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import {
@@ -152,6 +152,7 @@ export default function CatalogPage() {
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
+     
       {/* Navbar ด้านบน */}
       <header className="sticky top-0 z-30 bg-white border-b border-slate-200 shadow-sm">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
@@ -178,8 +179,14 @@ export default function CatalogPage() {
             />
           </div>
 
-          {/* ปุ่มตะกร้า & ออกจากระบบ */}
+        {/* ปุ่มตะกร้า, Admin & ออกจากระบบ */}
           <div className="flex items-center gap-2">
+            <Link
+              href="/admin"
+              className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 shadow-sm transition hover:bg-slate-50"
+            >
+              จัดการสต็อก (Admin)
+            </Link>
             <button
               onClick={() => setShowCart(true)}
               className="relative flex items-center gap-2 px-3.5 py-2 rounded-lg bg-green-700 hover:bg-green-800 text-white text-sm font-medium transition"
@@ -321,6 +328,7 @@ export default function CatalogPage() {
                               <Plus className="w-3.5 h-3.5" />
                               ใส่ใบเบิก
                             </button>
+                            
                           ) : (
                             <div className="inline-flex items-center gap-2 bg-green-50 border border-green-200 rounded-lg px-1.5 py-1">
                               <button
