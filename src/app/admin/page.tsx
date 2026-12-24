@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import {
   ArrowLeft,
@@ -18,6 +18,7 @@ import {
   FileText,
   X,
   Save,
+  Upload,
 } from 'lucide-react';
 import { supabase } from '@/lib/supabase/client';
 
@@ -66,6 +67,32 @@ const EMPTY_FORM = {
   datasheet_url: '',
 };
 
+// ฟังก์ชันแยกคอลัมน์ CSV ที่รองรับเครื่องหมายคำพูด "..."
+function parseCSVLine(line: string): string[] {
+  const result: string[] = [];
+  let current = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < line.length; i++) {
+    const char = line[i];
+    if (char === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        current += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (char === ',' && !inQuotes) {
+      result.push(current.trim());
+      current = '';
+    } else {
+      current += char;
+    }
+  }
+  result.push(current.trim());
+  return result;
+}
+
 export default function AdminPage() {
   const [activeTab, setActiveTab] = useState<'requisitions' | 'components'>('requisitions');
   const [requisitions, setRequisitions] = useState<Requisition[]>([]);
@@ -79,6 +106,10 @@ export default function AdminPage() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [formData, setFormData] = useState(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
+
+  // State สำหรับนำเข้า CSV
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [importing, setImporting] = useState(false);
 
   const fetchAll = async () => {
     setLoading(true);
@@ -235,6 +266,90 @@ export default function AdminPage() {
     fetchAll();
   };
 
+  // นำเข้าไฟล์ CSV จาก Google Sheets / Excel
+  const handleImportCSV = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setImporting(true);
+    setErrorMsg(null);
+
+    try {
+      const text = await file.text();
+      // ลบ BOM ถ้ามี (Excel มักใส่ติดมา)
+      const cleanedText = text.replace(/^\uFEFF/, '');
+      const lines = cleanedText.split(/\r?\n/).filter((l) => l.trim().length > 0);
+
+      if (lines.length < 2) {
+        throw new Error('ไฟล์ CSV ต้องมีหัวตารางอย่างน้อย 1 แถว และข้อมูลอย่างน้อย 1 แถว');
+      }
+
+      const headers = parseCSVLine(lines[0]).map((h) => h.toLowerCase());
+      const rows = lines.slice(1).map((line) => {
+        const cols = parseCSVLine(line);
+        const rowObj: Record<string, string> = {};
+        headers.forEach((header, idx) => {
+          rowObj[header] = cols[idx] ?? '';
+        });
+
+        return {
+          part_number: rowObj.part_number || '',
+          name: rowObj.name || '',
+          category: rowObj.category || 'MCU / Module',
+          package: rowObj.package || null,
+          spec: rowObj.spec || null,
+          stock: Number(rowObj.stock) || 0,
+          bin_location: rowObj.bin_location || null,
+          unit: rowObj.unit || 'pcs',
+          datasheet_url: rowObj.datasheet_url || null,
+        };
+      }).filter((r) => r.part_number.trim() !== '' && r.name.trim() !== '');
+
+      if (rows.length === 0) {
+        throw new Error('ไม่พบข้อมูลที่ถูกต้อง (ต้องมีคอลัมน์ part_number และ name)');
+      }
+
+      // เช็กว่ามี part_number ไหนอยู่แล้วบ้าง เพื่ออัปเดตหรือเพิ่มใหม่
+      const { data: existingData, error: fetchErr } = await supabase
+        .from('components')
+        .select('id, part_number');
+
+      if (fetchErr) throw new Error(fetchErr.message);
+
+      const existingMap = new Map<string, string>();
+      (existingData || []).forEach((item) => {
+        existingMap.set(item.part_number.toLowerCase(), item.id);
+      });
+
+      let inserted = 0;
+      let updated = 0;
+
+      for (const row of rows) {
+        const existingId = existingMap.get(row.part_number.toLowerCase());
+        if (existingId) {
+          const { error } = await supabase
+            .from('components')
+            .update(row)
+            .eq('id', existingId);
+          if (error) throw new Error(`อัปเดต ${row.part_number} ไม่สำเร็จ: ${error.message}`);
+          updated++;
+        } else {
+          const { error } = await supabase.from('components').insert([row]);
+          if (error) throw new Error(`เพิ่ม ${row.part_number} ไม่สำเร็จ: ${error.message}`);
+          inserted++;
+        }
+      }
+
+      alert(`นำเข้าข้อมูลสำเร็จ!\n• เพิ่มใหม่: ${inserted} รายการ\n• อัปเดตข้อมูลเดิม: ${updated} รายการ`);
+      fetchAll();
+    } catch (err: any) {
+      setErrorMsg(`นำเข้า CSV ไม่สำเร็จ: ${err.message}`);
+    } finally {
+      setImporting(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
   const pendingCount = requisitions.filter((r) => r.status === 'pending').length;
 
   return (
@@ -304,13 +419,35 @@ export default function AdminPage() {
           </div>
 
           {activeTab === 'components' && (
-            <button
-              onClick={openAddModal}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-green-700 hover:bg-green-800 text-white text-xs font-semibold transition"
-            >
-              <Plus className="w-4 h-4" />
-              เพิ่มอะไหล่ใหม่
-            </button>
+            <div className="flex items-center gap-2">
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".csv,text/csv"
+                onChange={handleImportCSV}
+                className="hidden"
+              />
+              <button
+                onClick={() => fileInputRef.current?.click()}
+                disabled={importing}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-50 text-slate-700 text-xs font-semibold transition"
+              >
+                {importing ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Upload className="w-4 h-4" />
+                )}
+                {importing ? 'กำลังนำเข้า...' : 'นำเข้า CSV'}
+              </button>
+
+              <button
+                onClick={openAddModal}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-green-700 hover:bg-green-800 text-white text-xs font-semibold transition"
+              >
+                <Plus className="w-4 h-4" />
+                เพิ่มอะไหล่ใหม่
+              </button>
+            </div>
           )}
         </div>
 
