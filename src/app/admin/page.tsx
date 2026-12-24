@@ -6,13 +6,18 @@ import {
   ArrowLeft,
   ShieldCheck,
   CheckCircle2,
-  Clock,
   Package,
   RefreshCw,
   Loader2,
   User,
   MapPin,
   AlertCircle,
+  Plus,
+  Pencil,
+  Trash2,
+  FileText,
+  X,
+  Save,
 } from 'lucide-react';
 import { supabase } from '@/lib/supabase/client';
 
@@ -34,33 +39,76 @@ type Requisition = {
   created_at: string;
 };
 
+type ComponentItem = {
+  id: string;
+  part_number: string;
+  name: string;
+  category: string;
+  package: string | null;
+  spec: string | null;
+  stock: number;
+  bin_location: string | null;
+  unit: string;
+  datasheet_url: string | null;
+};
+
+const CATEGORIES = ['MCU / Module', 'Resistors', 'Capacitors', 'Sensors', 'Connectors'];
+
+const EMPTY_FORM = {
+  part_number: '',
+  name: '',
+  category: 'MCU / Module',
+  package: '',
+  spec: '',
+  stock: 0,
+  bin_location: '',
+  unit: 'pcs',
+  datasheet_url: '',
+};
+
 export default function AdminPage() {
+  const [activeTab, setActiveTab] = useState<'requisitions' | 'components'>('requisitions');
   const [requisitions, setRequisitions] = useState<Requisition[]>([]);
+  const [components, setComponents] = useState<ComponentItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [processingId, setProcessingId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const fetchRequisitions = async () => {
+  // State สำหรับฟอร์มเพิ่ม/แก้ไขอะไหล่
+  const [showModal, setShowModal] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [formData, setFormData] = useState(EMPTY_FORM);
+  const [saving, setSaving] = useState(false);
+
+  const fetchAll = async () => {
     setLoading(true);
     setErrorMsg(null);
-    const { data, error } = await supabase
-      .from('requisitions')
-      .select('*')
-      .order('created_at', { ascending: false });
 
-    if (error) {
-      setErrorMsg(`โหลดข้อมูลไม่ได้: ${error.message}`);
+    const [reqRes, compRes] = await Promise.all([
+      supabase.from('requisitions').select('*').order('created_at', { ascending: false }),
+      supabase.from('components').select('*').order('part_number', { ascending: true }),
+    ]);
+
+    if (reqRes.error) {
+      setErrorMsg(`โหลดใบเบิกไม่ได้: ${reqRes.error.message}`);
     } else {
-      setRequisitions(data || []);
+      setRequisitions(reqRes.data || []);
     }
+
+    if (compRes.error) {
+      setErrorMsg(`โหลดรายการอะไหล่ไม่ได้: ${compRes.error.message}`);
+    } else {
+      setComponents(compRes.data || []);
+    }
+
     setLoading(false);
   };
 
   useEffect(() => {
-    fetchRequisitions();
+    fetchAll();
   }, []);
 
-  // ฟังก์ชันอนุมัติใบเบิก + ตัดสต๊อกอัตโนมัติ
+  // อนุมัติใบเบิก + ตัดสต๊อกอัตโนมัติ
   const handleApprove = async (req: Requisition) => {
     if (!confirm(`ยืนยันอนุมัติใบเบิก #${req.id.slice(0, 8).toUpperCase()} และตัดสต๊อกอัตโนมัติใช่หรือไม่?`)) {
       return;
@@ -70,7 +118,6 @@ export default function AdminPage() {
     setErrorMsg(null);
 
     try {
-      // 1. วนลูปตัดสต๊อกทีละรายการในตาราง components
       for (const item of req.items) {
         const { data: comp, error: fetchErr } = await supabase
           .from('components')
@@ -94,7 +141,6 @@ export default function AdminPage() {
         }
       }
 
-      // 2. อัปเดตสถานะใบเบิกเป็น approved
       const { error: reqErr } = await supabase
         .from('requisitions')
         .update({ status: 'approved' })
@@ -105,12 +151,88 @@ export default function AdminPage() {
       }
 
       alert('อนุมัติใบเบิกและตัดสต๊อกเรียบร้อยแล้ว!');
-      fetchRequisitions();
+      fetchAll();
     } catch (err: any) {
       setErrorMsg(err.message || 'เกิดข้อผิดพลาดในการอนุมัติ');
     } finally {
       setProcessingId(null);
     }
+  };
+
+  // เปิดฟอร์มเพิ่มอะไหล่ใหม่
+  const openAddModal = () => {
+    setEditingId(null);
+    setFormData(EMPTY_FORM);
+    setShowModal(true);
+  };
+
+  // เปิดฟอร์มแก้ไขอะไหล่เดิม
+  const openEditModal = (item: ComponentItem) => {
+    setEditingId(item.id);
+    setFormData({
+      part_number: item.part_number || '',
+      name: item.name || '',
+      category: item.category || 'MCU / Module',
+      package: item.package || '',
+      spec: item.spec || '',
+      stock: item.stock ?? 0,
+      bin_location: item.bin_location || '',
+      unit: item.unit || 'pcs',
+      datasheet_url: item.datasheet_url || '',
+    });
+    setShowModal(true);
+  };
+
+  // บันทึกข้อมูลอะไหล่ (เพิ่มหรือแก้ไข)
+  const handleSaveComponent = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!formData.part_number.trim() || !formData.name.trim()) {
+      alert('กรุณากรอก Part Number และชื่ออะไหล่');
+      return;
+    }
+
+    setSaving(true);
+    setErrorMsg(null);
+
+    const payload = {
+      part_number: formData.part_number.trim(),
+      name: formData.name.trim(),
+      category: formData.category,
+      package: formData.package.trim() || null,
+      spec: formData.spec.trim() || null,
+      stock: Number(formData.stock) || 0,
+      bin_location: formData.bin_location.trim() || null,
+      unit: formData.unit.trim() || 'pcs',
+      datasheet_url: formData.datasheet_url.trim() || null,
+    };
+
+    const { error } = editingId
+      ? await supabase.from('components').update(payload).eq('id', editingId)
+      : await supabase.from('components').insert([payload]);
+
+    setSaving(false);
+
+    if (error) {
+      alert(`บันทึกไม่สำเร็จ: ${error.message}`);
+      return;
+    }
+
+    setShowModal(false);
+    fetchAll();
+  };
+
+  // ลบอะไหล่
+  const handleDeleteComponent = async (item: ComponentItem) => {
+    if (!confirm(`ต้องการลบอะไหล่ "${item.part_number}" ออกจากคลังใช่หรือไม่?`)) {
+      return;
+    }
+
+    const { error } = await supabase.from('components').delete().eq('id', item.id);
+    if (error) {
+      alert(`ลบไม่สำเร็จ: ${error.message}`);
+      return;
+    }
+    fetchAll();
   };
 
   const pendingCount = requisitions.filter((r) => r.status === 'pending').length;
@@ -119,7 +241,7 @@ export default function AdminPage() {
     <div className="min-h-screen bg-slate-50 text-slate-900">
       {/* Header */}
       <header className="sticky top-0 z-30 bg-white border-b border-slate-200 shadow-sm">
-        <div className="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <Link
               href="/catalog"
@@ -134,17 +256,17 @@ export default function AdminPage() {
               </div>
               <div>
                 <h1 className="font-bold text-slate-900 leading-tight text-sm sm:text-base">
-                  Admin • อนุมัติใบเบิก & ตัดสต๊อก
+                  Admin Panel
                 </h1>
                 <p className="text-[11px] text-slate-500">
-                  รอดำเนินการ {pendingCount} รายการ
+                  รออนุมัติ {pendingCount} ใบเบิก • อะไหล่ทั้งหมด {components.length} รายการ
                 </p>
               </div>
             </div>
           </div>
 
           <button
-            onClick={fetchRequisitions}
+            onClick={fetchAll}
             disabled={loading}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 transition"
           >
@@ -155,7 +277,43 @@ export default function AdminPage() {
       </header>
 
       {/* Content */}
-      <main className="max-w-5xl mx-auto px-4 sm:px-6 py-6 space-y-4">
+      <main className="max-w-6xl mx-auto px-4 sm:px-6 py-6 space-y-5">
+        {/* แท็บสลับหน้า */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="inline-flex rounded-lg border border-slate-200 bg-white p-1 shadow-sm">
+            <button
+              onClick={() => setActiveTab('requisitions')}
+              className={`px-4 py-1.5 rounded-md text-xs font-semibold transition ${
+                activeTab === 'requisitions'
+                  ? 'bg-slate-900 text-white'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              อนุมัติใบเบิก ({pendingCount})
+            </button>
+            <button
+              onClick={() => setActiveTab('components')}
+              className={`px-4 py-1.5 rounded-md text-xs font-semibold transition ${
+                activeTab === 'components'
+                  ? 'bg-slate-900 text-white'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              จัดการอะไหล่ & Datasheet ({components.length})
+            </button>
+          </div>
+
+          {activeTab === 'components' && (
+            <button
+              onClick={openAddModal}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-green-700 hover:bg-green-800 text-white text-xs font-semibold transition"
+            >
+              <Plus className="w-4 h-4" />
+              เพิ่มอะไหล่ใหม่
+            </button>
+          )}
+        </div>
+
         {errorMsg && (
           <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-sm text-red-700 flex items-center gap-2">
             <AlertCircle className="w-4 h-4 flex-shrink-0" />
@@ -167,94 +325,328 @@ export default function AdminPage() {
           <div className="py-20 text-center text-slate-400">
             <div className="inline-flex items-center gap-2">
               <Loader2 className="w-5 h-5 animate-spin text-green-700" />
-              <span>กำลังโหลดรายการใบเบิก...</span>
+              <span>กำลังโหลดข้อมูล...</span>
             </div>
           </div>
-        ) : requisitions.length === 0 ? (
-          <div className="bg-white rounded-xl border border-slate-200 p-12 text-center text-slate-500 text-sm">
-            ยังไม่มีรายการใบเบิกในระบบ
-          </div>
-        ) : (
-          requisitions.map((req) => {
-            const isPending = req.status === 'pending';
-            const isProcessing = processingId === req.id;
+        ) : activeTab === 'requisitions' ? (
+          /* แท็บ 1: อนุมัติใบเบิก */
+          requisitions.length === 0 ? (
+            <div className="bg-white rounded-xl border border-slate-200 p-12 text-center text-slate-500 text-sm">
+              ยังไม่มีรายการใบเบิกในระบบ
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {requisitions.map((req) => {
+                const isPending = req.status === 'pending';
+                const isProcessing = processingId === req.id;
 
-            return (
-              <div
-                key={req.id}
-                className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden"
-              >
-                <div className="px-5 py-3.5 bg-slate-50/70 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
-                    <span className="font-mono font-semibold text-slate-900">
-                      #{req.id.slice(0, 8).toUpperCase()}
-                    </span>
-                    <span className="inline-flex items-center gap-1">
-                      <User className="w-3.5 h-3.5 text-slate-400" />
-                      {req.user_email}
-                    </span>
-                    <span className="text-slate-400">
-                      {new Date(req.created_at).toLocaleString('th-TH', {
-                        dateStyle: 'medium',
-                        timeStyle: 'short',
-                      })}
-                    </span>
-                  </div>
+                return (
+                  <div
+                    key={req.id}
+                    className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden"
+                  >
+                    <div className="px-5 py-3.5 bg-slate-50/70 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
+                        <span className="font-mono font-semibold text-slate-900">
+                          #{req.id.slice(0, 8).toUpperCase()}
+                        </span>
+                        <span className="inline-flex items-center gap-1">
+                          <User className="w-3.5 h-3.5 text-slate-400" />
+                          {req.user_email}
+                        </span>
+                        <span className="text-slate-400">
+                          {new Date(req.created_at).toLocaleString('th-TH', {
+                            dateStyle: 'medium',
+                            timeStyle: 'short',
+                          })}
+                        </span>
+                      </div>
 
-                  {isPending ? (
-                    <button
-                      onClick={() => handleApprove(req)}
-                      disabled={isProcessing}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-green-700 hover:bg-green-800 disabled:opacity-50 text-white text-xs font-medium transition"
-                    >
-                      {isProcessing ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      {isPending ? (
+                        <button
+                          onClick={() => handleApprove(req)}
+                          disabled={isProcessing}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-green-700 hover:bg-green-800 disabled:opacity-50 text-white text-xs font-medium transition"
+                        >
+                          {isProcessing ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                          )}
+                          <span>{isProcessing ? 'กำลังตัดสต๊อก...' : 'อนุมัติ & ตัดสต๊อก'}</span>
+                        </button>
                       ) : (
-                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-green-50 text-green-700 border border-green-200 text-xs font-medium">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          อนุมัติและตัดสต๊อกแล้ว
+                        </span>
                       )}
-                      <span>{isProcessing ? 'กำลังตัดสต๊อก...' : 'อนุมัติ & ตัดสต๊อก'}</span>
-                    </button>
-                  ) : (
-                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-green-50 text-green-700 border border-green-200 text-xs font-medium">
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                      อนุมัติและตัดสต๊อกแล้ว
-                    </span>
-                  )}
-                </div>
+                    </div>
 
-                <div className="p-4 divide-y divide-slate-100">
-                  {(req.items || []).map((item, idx) => (
-                    <div
-                      key={`${req.id}-${idx}`}
-                      className="py-2 first:pt-0 last:pb-0 flex items-center justify-between gap-3 text-sm"
-                    >
-                      <div className="flex items-center gap-3">
-                        <Package className="w-4 h-4 text-green-700 flex-shrink-0" />
-                        <div>
-                          <div className="font-semibold text-green-800">{item.part_number}</div>
-                          <div className="text-xs text-slate-500 flex items-center gap-2">
-                            <span>{item.name}</span>
-                            {item.bin_location && (
-                              <span className="inline-flex items-center gap-0.5 text-green-700 font-mono">
-                                <MapPin className="w-3 h-3" />
-                                {item.bin_location}
-                              </span>
-                            )}
+                    <div className="p-4 divide-y divide-slate-100">
+                      {(req.items || []).map((item, idx) => (
+                        <div
+                          key={`${req.id}-${idx}`}
+                          className="py-2 first:pt-0 last:pb-0 flex items-center justify-between gap-3 text-sm"
+                        >
+                          <div className="flex items-center gap-3">
+                            <Package className="w-4 h-4 text-green-700 flex-shrink-0" />
+                            <div>
+                              <div className="font-semibold text-green-800">{item.part_number}</div>
+                              <div className="text-xs text-slate-500 flex items-center gap-2">
+                                <span>{item.name}</span>
+                                {item.bin_location && (
+                                  <span className="inline-flex items-center gap-0.5 text-green-700 font-mono">
+                                    <MapPin className="w-3 h-3" />
+                                    {item.bin_location}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                          <div className="font-semibold text-slate-800 whitespace-nowrap">
+                            x{item.qty}{' '}
+                            <span className="text-xs font-normal text-slate-400">{item.unit}</span>
                           </div>
                         </div>
-                      </div>
-                      <div className="font-semibold text-slate-800 whitespace-nowrap">
-                        x{item.qty}{' '}
-                        <span className="text-xs font-normal text-slate-400">{item.unit}</span>
-                      </div>
+                      ))}
                     </div>
+                  </div>
+                );
+              })}
+            </div>
+          )
+        ) : (
+          /* แท็บ 2: จัดการอะไหล่ & Datasheet */
+          <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-500 uppercase tracking-wider">
+                    <th className="py-3 px-4">Part Number / ชื่อ</th>
+                    <th className="py-3 px-4">หมวดหมู่ / Package</th>
+                    <th className="py-3 px-4 text-center">Bin</th>
+                    <th className="py-3 px-4 text-right">สต๊อก</th>
+                    <th className="py-3 px-4 text-center">Datasheet</th>
+                    <th className="py-3 px-4 text-center">จัดการ</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-sm">
+                  {components.map((item) => (
+                    <tr key={item.id} className="hover:bg-slate-50/80">
+                      <td className="py-3 px-4">
+                        <div className="font-semibold text-green-800">{item.part_number}</div>
+                        <div className="text-xs text-slate-500">{item.name}</div>
+                      </td>
+                      <td className="py-3 px-4 text-xs text-slate-600">
+                        <div>{item.category}</div>
+                        <div className="font-mono text-slate-400">{item.package || '-'}</div>
+                      </td>
+                      <td className="py-3 px-4 text-center text-xs font-mono text-green-800">
+                        {item.bin_location || '-'}
+                      </td>
+                      <td className="py-3 px-4 text-right font-semibold">
+                        <span className={item.stock < 50 ? 'text-amber-600' : 'text-slate-800'}>
+                          {item.stock.toLocaleString()}
+                        </span>{' '}
+                        <span className="text-xs font-normal text-slate-400">{item.unit}</span>
+                      </td>
+                      <td className="py-3 px-4 text-center">
+                        {item.datasheet_url ? (
+                          <a
+                            href={item.datasheet_url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:underline"
+                          >
+                            <FileText className="w-3.5 h-3.5" />
+                            เปิดดู
+                          </a>
+                        ) : (
+                          <span className="text-xs text-slate-300">ไม่มีลิงก์</span>
+                        )}
+                      </td>
+                      <td className="py-3 px-4 text-center">
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            onClick={() => openEditModal(item)}
+                            className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                            title="แก้ไข"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            onClick={() => handleDeleteComponent(item)}
+                            className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-red-50 hover:text-red-600"
+                            title="ลบ"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
                   ))}
-                </div>
-              </div>
-            );
-          })
+                </tbody>
+              </table>
+            </div>
+          </div>
         )}
       </main>
+
+      {/* Modal เพิ่ม/แก้ไขอะไหล่ */}
+      {showModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="w-full max-w-lg bg-white rounded-xl shadow-2xl border border-slate-200 overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+              <h2 className="font-bold text-slate-900">
+                {editingId ? 'แก้ไขข้อมูลอะไหล่' : 'เพิ่มอะไหล่ใหม่'}
+              </h2>
+              <button
+                onClick={() => setShowModal(false)}
+                className="p-1 rounded-lg hover:bg-slate-100 text-slate-500"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveComponent} className="p-5 space-y-3 text-sm">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">
+                    Part Number *
+                  </label>
+                  <input
+                    required
+                    value={formData.part_number}
+                    onChange={(e) => setFormData({ ...formData, part_number: e.target.value })}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-green-600 focus:outline-none"
+                    placeholder="เช่น ESP32-WROOM-32E"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">หมวดหมู่</label>
+                  <select
+                    value={formData.category}
+                    onChange={(e) => setFormData({ ...formData, category: e.target.value })}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-green-600 focus:outline-none"
+                  >
+                    {CATEGORIES.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">
+                  ชื่ออะไหล่ / รายละเอียด *
+                </label>
+                <input
+                  required
+                  value={formData.name}
+                  onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-green-600 focus:outline-none"
+                  placeholder="เช่น Wi-Fi & Bluetooth MCU Module"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">Package</label>
+                  <input
+                    value={formData.package}
+                    onChange={(e) => setFormData({ ...formData, package: e.target.value })}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-green-600 focus:outline-none"
+                    placeholder="เช่น 0603, SMD-38"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">
+                    Bin Location
+                  </label>
+                  <input
+                    value={formData.bin_location}
+                    onChange={(e) => setFormData({ ...formData, bin_location: e.target.value })}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-green-600 focus:outline-none"
+                    placeholder="เช่น A-02-04"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">สเปก</label>
+                <input
+                  value={formData.spec}
+                  onChange={(e) => setFormData({ ...formData, spec: e.target.value })}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-green-600 focus:outline-none"
+                  placeholder="เช่น 2.4GHz, 4MB Flash"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">
+                    จำนวนสต๊อก
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={formData.stock}
+                    onChange={(e) => setFormData({ ...formData, stock: Number(e.target.value) })}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-green-600 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">หน่วย</label>
+                  <input
+                    value={formData.unit}
+                    onChange={(e) => setFormData({ ...formData, unit: e.target.value })}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-green-600 focus:outline-none"
+                    placeholder="pcs"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">
+                  ลิงก์ Datasheet (URL)
+                </label>
+                <input
+                  type="url"
+                  value={formData.datasheet_url}
+                  onChange={(e) => setFormData({ ...formData, datasheet_url: e.target.value })}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-green-600 focus:outline-none"
+                  placeholder="https://.../datasheet.pdf"
+                />
+              </div>
+
+              <div className="pt-3 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowModal(false)}
+                  className="px-4 py-2 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 text-xs font-medium"
+                >
+                  ยกเลิก
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-green-700 hover:bg-green-800 disabled:opacity-50 text-white text-xs font-semibold"
+                >
+                  {saving ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Save className="w-3.5 h-3.5" />
+                  )}
+                  บันทึกข้อมูล
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
