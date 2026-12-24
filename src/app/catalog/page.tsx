@@ -347,7 +347,7 @@ export default function CatalogPage() {
                               className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-blue-600 hover:text-blue-800 hover:underline"
                             >
                               <FileText className="w-3 h-3" />
-                              @ Datasheet
+                              Datasheet
                             </a>
                           )}
                         </td>
