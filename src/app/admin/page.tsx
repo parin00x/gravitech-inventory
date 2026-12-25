@@ -1,6 +1,8 @@
 'use client';
 
 import { useState, useEffect, useRef } from 'react';
+import { useRouter } from 'next/navigation';
+import { isAdminEmail } from '@/lib/admin';
 import Link from 'next/link';
 import {
   ArrowLeft,
@@ -19,6 +21,7 @@ import {
   X,
   Save,
   Upload,
+  Download,
 } from 'lucide-react';
 import { supabase } from '@/lib/supabase/client';
 
@@ -94,6 +97,9 @@ function parseCSVLine(line: string): string[] {
 }
 
 export default function AdminPage() {
+  const router = useRouter();
+  const [checkingAuth, setCheckingAuth] = useState(true);
+
   const [activeTab, setActiveTab] = useState<'requisitions' | 'components'>('requisitions');
   const [requisitions, setRequisitions] = useState<Requisition[]>([]);
   const [components, setComponents] = useState<ComponentItem[]>([]);
@@ -136,8 +142,17 @@ export default function AdminPage() {
   };
 
   useEffect(() => {
-    fetchAll();
-  }, []);
+    supabase.auth.getUser().then(({ data }) => {
+      const email = data?.user?.email;
+      if (!isAdminEmail(email)) {
+        alert('คุณไม่มีสิทธิ์เข้าถึงหน้า Admin');
+        router.replace('/catalog');
+        return;
+      }
+      setCheckingAuth(false);
+      fetchAll();
+    });
+  }, [router]);
 
   // อนุมัติใบเบิก + ตัดสต๊อกอัตโนมัติ
   const handleApprove = async (req: Requisition) => {
@@ -266,7 +281,7 @@ export default function AdminPage() {
     fetchAll();
   };
 
-// นำเข้าไฟล์ CSV จาก Google Sheets / Excel (บวกเพิ่มเข้าสต๊อกเดิมถ้า part_number ซ้ำ)
+  // นำเข้าไฟล์ CSV จาก Google Sheets / Excel (บวกเพิ่มเข้าสต๊อกเดิมถ้า part_number ซ้ำ)
   const handleImportCSV = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -378,8 +393,76 @@ export default function AdminPage() {
       if (fileInputRef.current) fileInputRef.current.value = '';
     }
   };
+// ส่งออกรายการอะไหล่ทั้งหมดเป็นไฟล์ CSV (รองรับภาษาไทยใน Excel)
+  const handleExportCSV = () => {
+    if (components.length === 0) {
+      alert('ไม่มีข้อมูลอะไหล่สำหรับส่งออก');
+      return;
+    }
+
+    const headers = [
+      'part_number',
+      'name',
+      'category',
+      'package',
+      'spec',
+      'stock',
+      'bin_location',
+      'unit',
+      'datasheet_url',
+    ];
+
+    const escapeCSV = (value: string | number | null | undefined) => {
+      const str = String(value ?? '');
+      if (str.includes(',') || str.includes('"') || str.includes('\n')) {
+        return `"${str.replace(/"/g, '""')}"`;
+      }
+      return str;
+    };
+
+    const csvRows = [
+      headers.join(','),
+      ...components.map((item) =>
+        [
+          escapeCSV(item.part_number),
+          escapeCSV(item.name),
+          escapeCSV(item.category),
+          escapeCSV(item.package),
+          escapeCSV(item.spec),
+          escapeCSV(item.stock),
+          escapeCSV(item.bin_location),
+          escapeCSV(item.unit),
+          escapeCSV(item.datasheet_url),
+        ].join(',')
+      ),
+    ];
+
+    // ใส่ \uFEFF (BOM) เพื่อให้ Excel เปิดภาษาไทยได้ถูกต้อง
+    const blob = new Blob(['\uFEFF' + csvRows.join('\n')], {
+      type: 'text/csv;charset=utf-8;',
+    });
+
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    const today = new Date().toISOString().slice(0, 10);
+    link.href = url;
+    link.setAttribute('download', `gravitech-inventory-${today}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
 
   const pendingCount = requisitions.filter((r) => r.status === 'pending').length;
+
+  if (checkingAuth) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 text-slate-500 text-sm gap-2">
+        <Loader2 className="w-5 h-5 animate-spin text-green-700" />
+        <span>กำลังตรวจสอบสิทธิ์ Admin...</span>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
@@ -448,6 +531,7 @@ export default function AdminPage() {
           </div>
 
           {activeTab === 'components' && (
+            
             <div className="flex items-center gap-2">
               <input
                 ref={fileInputRef}
@@ -475,6 +559,13 @@ export default function AdminPage() {
               >
                 <Plus className="w-4 h-4" />
                 เพิ่มอะไหล่ใหม่
+              </button>
+              <button
+                onClick={handleExportCSV}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition"
+              >
+                <Download className="w-4 h-4" />
+                ส่งออก CSV
               </button>
             </div>
           )}
